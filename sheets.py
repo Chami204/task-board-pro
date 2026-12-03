@@ -1,117 +1,43 @@
-import json
-from threading import Lock
 
-import gspread
-import streamlit as st
-from google.oauth2.service_account import Credentials
-from gspread.utils import rowcol_to_a1
+def has_task_layout(row):
+    row = populated_cells(row)
+    if len(row) < 7 or len(row) > 11 or not all(row[index] for index in (0, 2, 6)):
+        return False
+    try:
+        time.fromisoformat(str(row[3]).zfill(5))
+        time.fromisoformat(str(row[4]).zfill(5))
+        return float(row[5]) > 0
+    except (TypeError, ValueError):
+        return False
 
-TASK_COLUMNS = ["name", "date", "start", "end", "hours", "technician", "assigned_by"]
-EXTRA = ["project", "attachments"]
-USER_COLUMNS = ["username", "password_hash", "technician", "role"]
-UPDATE_COLUMNS = ["task_id", "date", "status", "notes", "username", "technician", "saved_at"]
 
+def task_headers(rows):
+    first = populated_cells(rows[0]) if rows else []
+    if any(first):
+        if not valid_task_headers(first):
+            raise ValueError("Check the first row of the Tasks tab against SETUP.md.")
+        return first
 
-@st.cache_resource
-def connect():
-    credentials = Credentials.from_service_account_info(
-        dict(st.secrets["gcp_service_account"]),
-        scopes=[
-            "https://www.googleapis.com/auth/spreadsheets",
-            "https://www.googleapis.com/auth/drive",
-        ],
+    populated = [row for row in rows[1:] if any(row)]
+    if populated and valid_task_headers(populated[0]):
+        return populated_cells(populated[0])
+    if all(has_task_layout(row) for row in populated):
+        return ["id", *TASK_COLUMNS, "color", *EXTRA]
+
+    raise ValueError(
+        "The Tasks tab has a blank first row and its existing columns could not "
+        "be identified safely. See the expected header order in SETUP.md."
     )
-    return gspread.authorize(credentials)
-
-
-def task_sheet():
-    return connect().open("TaskBoard").sheet1
-
-
-def get_all():
-    return task_sheet().get_all_records(numericise_ignore=["all"])
-
-
-@st.cache_resource
-def users_setup_lock():
-    return Lock()
-
-
-def get_users():
-    with users_setup_lock():
-        workbook = connect().open("TaskBoard")
-        try:
-            worksheet = workbook.worksheet("Users")
-        except gspread.WorksheetNotFound:
-            worksheet = workbook.add_worksheet(title="Users", rows=100, cols=3)
-
-        headers = worksheet.row_values(1)
-        if not headers:
-            if worksheet.get_all_values():
-                raise ValueError("The Users tab has data below a blank header row.")
-            write_headers(worksheet, 1, USER_COLUMNS)
-            headers = USER_COLUMNS
-        if not set(USER_COLUMNS[:3]).issubset(headers):
-            raise ValueError("The Users tab is missing account headers.")
-        if "role" not in headers:
-            write_headers(worksheet, len(headers) + 1, ["role"])
-            headers.append("role")
-
-        accounts = {}
-        for row in worksheet.get_all_records(numericise_ignore=["all"]):
-            username = str(row["username"]).strip()
-            if not username:
-                continue
-            if username in accounts:
-                raise ValueError("Duplicate username in the Users tab.")
-            accounts[username] = {
-                "password_hash": str(row["password_hash"]).strip(),
-                "technician": str(row["technician"]).strip(),
-                "role": str(row["role"]).strip().lower(),
-            }
-
-        if not accounts:
-            rows = []
-            for username, settings in st.secrets.get("users", {}).items():
-                password_hash = str(settings.get("password_hash", "")).strip()
-                if not username.strip() or not password_hash.startswith("$argon2id$"):
-                    continue
-                account = {
-                    "username": username.strip(),
-                    "password_hash": password_hash,
-                    "technician": str(settings.get("technician", "")).strip(),
-                    "role": str(settings.get("role", "")).strip().lower(),
-                }
-                rows.append([account.get(header, "") for header in headers])
-                accounts[account["username"]] = account
-            if rows:
-                worksheet.append_rows(rows, value_input_option="RAW")
-
-        return accounts
 
 
 def headers_for_write():
     sheet = task_sheet()
-    headers = sheet.row_values(1)
-    if not headers:
-        if sheet.get_all_values():
-            raise ValueError("This tab contains data below an empty first row. Restore the original headers.")
-        headers = ["id", *TASK_COLUMNS, "color", *EXTRA]
-        write_headers(sheet, 1, headers)
-        return headers
-
-    if (
-        len(headers) < 9
-        or "" in headers
-        or len(set(headers)) != len(headers)
-        or headers[0] not in {"id", "task_id"}
-        or not set(TASK_COLUMNS).issubset(headers[:9])
-        or set(EXTRA).intersection(headers[:9])
-    ):
-        raise ValueError("Check the existing task headers against SETUP.md.")
-
+    rows = sheet.get_all_values()
+    headers = task_headers(rows)
     missing = [column for column in EXTRA if column not in headers]
-    if missing:
+    if not rows or not any(rows[0]):
+        write_headers(sheet, 1, headers + missing)
+    elif missing:
         write_headers(sheet, len(headers) + 1, missing)
     return headers + missing
 
@@ -145,7 +71,12 @@ def append(row, headers, project, attachments):
         "project": project,
         "attachments": json.dumps(attachments, ensure_ascii=False),
     }
-    task_sheet().append_row([values.get(key, "") for key in headers], value_input_option="RAW")
+    task_sheet().append_row(
+        [values.get(key, "") for key in headers],
+        value_input_option="RAW",
+        insert_data_option="INSERT_ROWS",
+        table_range="A1",
+    )
 
 
 def update_sheet(create=False):
