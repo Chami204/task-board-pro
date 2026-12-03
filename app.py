@@ -7,7 +7,7 @@ from threading import Lock
 
 from access import require_login
 from attachments import attachment_url, upload_files
-from notifications import notifications
+from notifications import notifications, publish_assignment
 from sheets import get_all, append, headers_for_write
 from logic import check_conflict, daily_load
 
@@ -41,7 +41,7 @@ df = load()
 st.title("🛠 Technician Task Board (PRO VERSION)")
 if st.session_state.pop("task_saved", False):
     st.success("Task added!")
-notifications(technician)
+
 
 
 # ----------------------
@@ -90,6 +90,14 @@ if st.sidebar.button("Save Task"):
                         [task_id, name, str(d), start_s, end_s, hours, tech, assigned_by, "#2D6FB0"],
                         headers, project, attachments,
                     )
+                    publish_assignment(
+                        technician=tech,
+                        task_id=task_id,
+                        name=name,
+                        project=project,
+                        date=str(d),
+                        start=start_s,
+                    )
                     st.session_state.task_saved = True
             except ValueError as exc:
                 st.sidebar.error(str(exc))
@@ -104,6 +112,7 @@ if st.sidebar.button("Save Task"):
 # ----------------------
 # WEEK VIEW (like your HTML grid)
 # ----------------------
+notifications(technician)
 def week_view():
     st.subheader("📊 Week Overview")
 
