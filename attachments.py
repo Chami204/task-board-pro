@@ -90,7 +90,8 @@ def storage_settings():
             "in Streamlit Secrets."
         )
 
-    return f"{url}/storage/v1", {"apikey": key}, quote(bucket, safe="")
+    headers = {"apikey": key, "Authorization": f"Bearer {key}"}
+    return f"{url}/storage/v1", headers, quote(bucket, safe="")
 
 
 def upload_files(files, technician, project, task_id):
