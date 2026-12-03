@@ -12,7 +12,20 @@ class AttachmentUploadError(Exception):
     pass
 
 
-def check_upload_response(response):
+def safe_error_detail(value, api_key):
+    if not isinstance(value, str):
+        return ""
+    if api_key:
+        value = value.replace(api_key, "[redacted]")
+    value = re.sub(
+        r"(?i)https?://\S+|(?:sb_secret_|sb_publishable_|eyJ)[A-Za-z0-9._-]+",
+        "[redacted]",
+        value,
+    )
+    return " ".join(value.split())[:240]
+
+
+def check_upload_response(response, api_key=""):
     if 200 <= response.status_code < 300:
         return
 
@@ -41,9 +54,23 @@ def check_upload_response(response):
     elif code in {"resourcealreadyexists", "keyalreadyexists"} or "already exists" in message:
         reason = "A file already exists at that storage path."
     else:
-        reason = "Check the failed request in Supabase Storage Logs for the detailed reason."
+        reason = safe_error_detail(body.get("message"), api_key)
+        if not reason:
+            reason = safe_error_detail(body.get("error"), api_key)
+        if not reason:
+            reason = "Supabase did not return a readable error message."
 
-    raise AttachmentUploadError(f"Supabase upload failed (HTTP {response.status_code}). {reason}")
+        error_code = body.get("code") or response.headers.get("sb-error-code", "")
+        if isinstance(error_code, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", error_code):
+            reason = f"{safe_error_detail(error_code, api_key)}. {reason}"
+
+    request_id = response.headers.get("sb-request-id", "")
+    if not re.fullmatch(r"[a-fA-F0-9-]{16,64}", request_id):
+        request_id = ""
+    reference = f" Request ID {request_id}." if request_id else ""
+    raise AttachmentUploadError(
+        f"Supabase upload failed (HTTP {response.status_code}). {reason}{reference}"
+    )
 
 
 def safe_path_part(value):
@@ -88,7 +115,7 @@ def upload_files(files, technician, project, task_id):
                 timeout=30,
                 allow_redirects=False,
             )
-            check_upload_response(response)
+            check_upload_response(response, headers['apikey'])
             uploaded.append({"name": file.name, "path": path})
     except Exception:
         if uploaded:
