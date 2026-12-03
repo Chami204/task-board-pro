@@ -36,10 +36,18 @@ def require_login():
 
     username = st.session_state.get("username")
     if username in accounts:
+        account = accounts[username]
         if st.sidebar.button("Sign out"):
             st.session_state.clear()
             st.rerun()
-        return accounts[username].get("technician", "")
+        role = account["role"] or ("technician" if account["technician"] else "")
+        if role not in {"manager", "engineer", "technician"}:
+            st.error("Ask your administrator to set your role in the Users tab.")
+            st.stop()
+        if role == "technician" and not account["technician"]:
+            st.error("Ask your administrator to set your technician name in the Users tab.")
+            st.stop()
+        return username, role, account["technician"]
 
     st.title("Technician Task Board")
     with st.form("login", clear_on_submit=True):
