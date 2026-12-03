@@ -1,39 +1,32 @@
 from datetime import datetime
 
-def to_minutes(t):
-    """Convert 'HH:MM' → minutes"""
+def to_min(t):
     h, m = map(int, t.split(":"))
     return h * 60 + m
 
 
-def check_conflict(records, technician, date, new_start, new_end):
-    """
-    Returns:
-    (True, conflicting_task_name) if conflict exists
-    """
+def overlap(a1, a2, b1, b2):
+    return a1 < b2 and b1 < a2
 
-    new_start_m = to_minutes(new_start)
-    new_end_m = to_minutes(new_end)
 
-    for r in records:
-        if r["technician"] != technician:
-            continue
-        if str(r["date"]) != str(date):
-            continue
+def check_conflict(tasks, tech, date, start, end):
+    start_m = to_min(start)
+    end_m = to_min(end)
 
-        existing_start = to_minutes(r["start"])
-        existing_end = to_minutes(r["end"])
+    for t in tasks:
+        if t["technician"] == tech and t["date"] == date:
+            s = to_min(t["start"])
+            e = to_min(t["end"])
 
-        # 🔴 OVERLAP RULE (MOST IMPORTANT PART)
-        if new_start_m < existing_end and new_end_m > existing_start:
-            return True, r["name"]
+            if overlap(start_m, end_m, s, e):
+                return True, t["name"]
 
     return False, None
 
 
-def daily_load(records, technician, date):
-    total = 0
-    for r in records:
-        if r["technician"] == technician and str(r["date"]) == str(date):
-            total += float(r["hours"])
-    return total
+def daily_load(tasks, tech, date):
+    return sum(
+        float(t["hours"])
+        for t in tasks
+        if t["technician"] == tech and t["date"] == date
+    )
