@@ -1,51 +1,65 @@
-import streamlit as st
+from collections import defaultdict, deque
 from pathlib import Path
+from threading import Lock
 
-from sheets import get_all
+import streamlit as st
 
 RING = Path(__file__).with_name("ring.wav")
 
 
-@st.fragment(run_every="15s")
+@st.cache_resource
+def notification_store():
+    return Lock(), defaultdict(lambda: deque(maxlen=50))
+
+
+def publish_assignment(technician, task_id, name, project, date, start):
+    lock, events = notification_store()
+
+    with lock:
+        events[technician].append({
+            "id": task_id,
+            "name": name.strip() or "Untitled task",
+            "project": project,
+            "date": date,
+            "start": start,
+        })
+
+
+@st.fragment(run_every="5s")
 def notifications(technician):
     if not technician:
         return
 
     st.subheader("Notifications")
     sound = st.checkbox("Enable notification sound", key="notification_sound")
-    if st.button("Test ring"):
+    test_ring = st.button("Test ring")
+
+    lock, events = notification_store()
+    with lock:
+        recent = list(events.get(technician, ()))
+
+    current_ids = {task["id"] for task in recent}
+    seen_ids = st.session_state.get("notification_seen_ids", set())
+    new_ids = current_ids - seen_ids
+    unread_ids = st.session_state.setdefault("notification_unread_ids", set())
+    unread_ids.update(new_ids)
+    unread_ids.intersection_update(current_ids)
+    st.session_state.notification_seen_ids = current_ids
+
+    if test_ring or (sound and new_ids):
         st.audio(RING, autoplay=True)
-    try:
-        tasks = [t for t in get_all() if t.get("technician") == technician]
-    except Exception:
-        st.caption("Could not check for assignments. The app will try again.")
+
+    if not unread_ids:
+        st.caption("No new assignments.")
         return
 
-    by_id = {
-        str(t.get("id") or t.get("task_id")): t
-        for t in tasks
-        if t.get("id") or t.get("task_id")
-    }
-    seen = st.session_state.setdefault("seen_assignments", set(by_id))
-    unread = st.session_state.setdefault("unread_assignments", set())
-    new = set(by_id) - seen
-    unread.update(new)
-    seen.update(by_id)
-    unread.intersection_update(by_id)
-    if new and sound:
-        st.audio(RING, autoplay=True)
+    st.info(f"{len(unread_ids)} new assignment(s)")
+    for task in reversed(recent):
+        if task["id"] in unread_ids:
+            st.write(f"**{task['name']}**")
+            details = [task["project"], task["date"], task["start"]]
+            st.caption(" · ".join(detail for detail in details if detail))
 
-    if unread:
-        st.info(f"{len(unread)} new assignment(s)")
-        for task_id, task in reversed(list(by_id.items())):
-            if task_id in unread:
-                st.write(task["name"], task.get("project", ""), task["date"], task["start"])
-        if st.button("Mark all as read"):
-            unread.clear()
-            st.rerun(scope="fragment")
-    else:
-        st.caption("No new assignments this session.")
-    if tasks:
-        with st.expander("Recent assignments"):
-            for task in reversed(tasks[-5:]):
-                st.write(task["name"], task.get("project", ""), task["date"], task["start"])
+    if st.button("Mark all as read"):
+        unread_ids.clear()
+        st.rerun(scope="fragment")
