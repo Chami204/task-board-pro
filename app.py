@@ -7,7 +7,7 @@ import uuid
 from threading import Lock
 
 from access import require_login
-from attachments import attachment_url, upload_files
+from attachments import AttachmentUploadError, attachment_url, upload_files
 from notifications import notifications, publish_assignment
 from sheets import get_all, append, headers_for_write, get_updates, append_update
 from logic import check_conflict
@@ -107,6 +107,9 @@ def save_assignment(name, tech, scheduled_date, start, hours, project, files):
                 project,
                 attachments,
             )
+        except AttachmentUploadError as exc:
+            st.sidebar.error(str(exc))
+            return
         except Exception as exc:
             response = getattr(exc, "response", None)
             status = getattr(response, "status_code", None)
