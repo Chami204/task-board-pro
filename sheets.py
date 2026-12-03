@@ -8,7 +8,8 @@ from gspread.utils import rowcol_to_a1
 
 TASK_COLUMNS = ["name", "date", "start", "end", "hours", "technician", "assigned_by"]
 EXTRA = ["project", "attachments"]
-USER_COLUMNS = ["username", "password_hash", "technician"]
+USER_COLUMNS = ["username", "password_hash", "technician", "role"]
+UPDATE_COLUMNS = ["task_id", "date", "status", "notes", "username", "technician", "saved_at"]
 
 
 @st.cache_resource
@@ -50,8 +51,11 @@ def get_users():
                 raise ValueError("The Users tab has data below a blank header row.")
             write_headers(worksheet, 1, USER_COLUMNS)
             headers = USER_COLUMNS
-        if not set(USER_COLUMNS).issubset(headers):
+        if not set(USER_COLUMNS[:3]).issubset(headers):
             raise ValueError("The Users tab is missing account headers.")
+        if "role" not in headers:
+            write_headers(worksheet, len(headers) + 1, ["role"])
+            headers.append("role")
 
         accounts = {}
         for row in worksheet.get_all_records(numericise_ignore=["all"]):
@@ -63,6 +67,7 @@ def get_users():
             accounts[username] = {
                 "password_hash": str(row["password_hash"]).strip(),
                 "technician": str(row["technician"]).strip(),
+                "role": str(row["role"]).strip().lower(),
             }
 
         if not accounts:
@@ -75,6 +80,7 @@ def get_users():
                     "username": username.strip(),
                     "password_hash": password_hash,
                     "technician": str(settings.get("technician", "")).strip(),
+                    "role": str(settings.get("role", "")).strip().lower(),
                 }
                 rows.append([account.get(header, "") for header in headers])
                 accounts[account["username"]] = account
@@ -140,3 +146,31 @@ def append(row, headers, project, attachments):
         "attachments": json.dumps(attachments, ensure_ascii=False),
     }
     task_sheet().append_row([values.get(key, "") for key in headers], value_input_option="RAW")
+
+
+def update_sheet(create=False):
+    workbook = connect().open("TaskBoard")
+    try:
+        sheet = workbook.worksheet("Task Updates")
+    except gspread.WorksheetNotFound:
+        if not create:
+            return None
+        sheet = workbook.add_worksheet(title="Task Updates", rows=1000, cols=len(UPDATE_COLUMNS))
+    if create:
+        headers = sheet.row_values(1)
+        if not headers and not sheet.get_all_values():
+            write_headers(sheet, 1, UPDATE_COLUMNS)
+        elif headers != UPDATE_COLUMNS:
+            raise ValueError("Check the headers in Task Updates.")
+    return sheet
+
+
+def get_updates():
+    sheet = update_sheet()
+    return [] if sheet is None else sheet.get_all_records(numericise_ignore=["all"])
+
+
+def append_update(record):
+    update_sheet(create=True).append_row(
+        [record[key] for key in UPDATE_COLUMNS], value_input_option="RAW"
+    )
