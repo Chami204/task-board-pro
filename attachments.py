@@ -1,10 +1,49 @@
 import re
+from mimetypes import guess_type
 from urllib.parse import quote
 
 import requests
 import streamlit as st
 
 MAX_BYTES = 10 * 1024 * 1024
+
+
+class AttachmentUploadError(Exception):
+    pass
+
+
+def check_upload_response(response):
+    if 200 <= response.status_code < 300:
+        return
+
+    try:
+        body = response.json()
+    except ValueError:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    code = str(body.get("code", "")).casefold()
+    legacy_status = str(body.get("statusCode", ""))
+    message = f"{body.get('error', '')} {body.get('message', '')}".casefold()
+
+    if code in {"invalidmimetype", "invalidcontenttype"} or "mime type" in message:
+        reason = "The bucket does not allow this file type. Check its allowed MIME types."
+    elif code in {"nosuchbucket", "bucketnotfound"} or "bucket not found" in message:
+        reason = "The bucket was not found. Check the bucket name and project URL."
+    elif code in {"accessdenied", "unauthorized", "invalidjwt"} or legacy_status in {"401", "403"} or any(
+        text in message for text in ("row-level security", "access denied", "unauthorized", "invalid api key")
+    ):
+        reason = "Supabase denied access. Check that the active secret key belongs to the same project as the bucket."
+    elif code in {"entitytoolarge", "payloadtoolarge"} or "maximum allowed size" in message:
+        reason = "The file exceeds the bucket upload limit."
+    elif code in {"invalidkey", "invalidobjectname"} or "invalid key" in message:
+        reason = "Supabase rejected the file path. Try a shorter file and project name."
+    elif code in {"resourcealreadyexists", "keyalreadyexists"} or "already exists" in message:
+        reason = "A file already exists at that storage path."
+    else:
+        reason = "Check the failed request in Supabase Storage Logs for the detailed reason."
+
+    raise AttachmentUploadError(f"Supabase upload failed (HTTP {response.status_code}). {reason}")
 
 
 def safe_path_part(value):
@@ -41,16 +80,15 @@ def upload_files(files, technician, project, task_id):
         for index, file in enumerate(files, start=1):
             filename = safe_path_part(file.name)
             path = f"{technician_folder}/{project_folder}/{task_id}-{index}-{filename}"
+            content_type = guess_type(filename)[0] or "application/octet-stream"
             response = requests.post(
                 f"{object_url}/{quote(path, safe='/')}",
-                headers={**headers, "Content-Type": "application/octet-stream"},
-                data=file.getvalue(),
+                headers=headers,
+                files={"file": (filename, file.getvalue(), content_type)},
                 timeout=30,
                 allow_redirects=False,
             )
-            response.raise_for_status()
-            if response.is_redirect:
-                raise ValueError("The Supabase upload endpoint redirected unexpectedly.")
+            check_upload_response(response)
             uploaded.append({"name": file.name, "path": path})
     except Exception:
         if uploaded:
