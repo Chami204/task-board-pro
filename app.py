@@ -84,6 +84,7 @@ def save_assignment(name, tech, scheduled_date, start, hours, project, files):
     end = datetime.combine(scheduled_date, start) + timedelta(hours=hours)
     end_text = end.strftime("%H:%M")
 
+    stage = "reading and checking the existing tasks"
     with assignment_lock():
         try:
             conflict, task = check_conflict(get_all(), tech, date_text, start_text, end_text)
@@ -91,20 +92,34 @@ def save_assignment(name, tech, scheduled_date, start, hours, project, files):
                 st.sidebar.error(f"Conflict with: {task}")
                 return
 
+            stage = "checking or writing the Tasks headers"
             headers = headers_for_write()
             task_id = str(uuid.uuid4())
-            attachments = upload_files(files, tech, project, task_id) if files else []
+            attachments = []
+            if files:
+                stage = "uploading the attachment to Supabase"
+                attachments = upload_files(files, tech, project, task_id)
+
+            stage = "adding the task row to Google Sheets"
             append(
                 [task_id, name, date_text, start_text, end_text, hours, tech, username, "#2D6FB0"],
                 headers,
                 project,
                 attachments,
             )
-        except ValueError as exc:
-            st.sidebar.error(str(exc))
-            return
-        except Exception:
-            st.sidebar.error("Could not confirm the save. Check the Task Catalog before retrying.")
+        except Exception as exc:
+            response = getattr(exc, "response", None)
+            status = getattr(response, "status_code", None)
+            if status is None:
+                status = getattr(exc, "status", None)
+            detail = type(exc).__name__
+            if str(status).isdigit() and 100 <= int(status) <= 599:
+                detail += f", HTTP {status}"
+            st.sidebar.error(f"Save stopped while {stage} ({detail}).")
+            if isinstance(exc, ValueError) and stage == "reading and checking the existing tasks":
+                st.sidebar.caption(
+                    "Check the start and end times on existing tasks for this technician and date."
+                )
             return
 
     publish_assignment(tech, task_id, name, project, date_text, start_text)
