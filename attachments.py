@@ -1,3 +1,5 @@
+import base64
+import json
 import re
 from mimetypes import guess_type
 from urllib.parse import quote
@@ -46,7 +48,10 @@ def check_upload_response(response, api_key=""):
     elif code in {"accessdenied", "unauthorized", "invalidjwt"} or legacy_status in {"401", "403"} or any(
         text in message for text in ("row-level security", "access denied", "unauthorized", "invalid api key")
     ):
-        reason = "Supabase denied access. Check that the active secret key belongs to the same project as the bucket."
+        reason = "Supabase denied access."
+        detail = safe_error_detail(body.get("message"), api_key)
+        if detail:
+            reason = f"{reason} {detail}"
     elif code in {"entitytoolarge", "payloadtoolarge"} or "maximum allowed size" in message:
         reason = "The file exceeds the bucket upload limit."
     elif code in {"invalidkey", "invalidobjectname"} or "invalid key" in message:
@@ -78,16 +83,26 @@ def safe_path_part(value):
     return cleaned.strip(" .")[:150].rstrip(" .") or "unnamed"
 
 
+def is_legacy_service_role(key):
+    try:
+        _, encoded, signature = key.split(".")
+        claims = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+    except (ValueError, TypeError):
+        return False
+    return bool(signature) and isinstance(claims, dict) and claims.get("role") == "service_role"
+
+
 def storage_settings():
     settings = st.secrets.get("attachments", {})
     url = str(settings.get("supabase_url", "")).strip().rstrip("/")
     key = str(settings.get("supabase_key", "")).strip()
     bucket = str(settings.get("bucket", "")).strip()
 
-    if not url.startswith("https://") or not bucket or not key.startswith("sb_secret_"):
-        raise ValueError(
-            "Set the Supabase project URL, private bucket name and sb_secret_ key "
-            "in Streamlit Secrets."
+    if not url.startswith("https://") or not bucket:
+        raise AttachmentUploadError("Set the Supabase project URL and bucket name in Streamlit Secrets.")
+    if not (key.startswith("sb_secret_") or is_legacy_service_role(key)):
+        raise AttachmentUploadError(
+            "Set a Supabase secret key or the legacy service_role key in Streamlit Secrets."
         )
 
     headers = {"apikey": key, "Authorization": f"Bearer {key}"}
