@@ -278,7 +278,7 @@ def daily_updates():
         f"{tasks[k].get('name', '')} · {tasks[k].get('date', '')} · {tasks[k].get('technician', '')}"
     ))
     history = [u for u in updates if str(u.get("task_id")) == selected_id]
-        if can_assign:
+    if can_assign:
         with st.form(f"staff_comment_{selected_id}", enter_to_submit=False):
             comment = st.text_area("Manager or engineer comment", max_chars=2000)
             save_comment = st.form_submit_button("Save comment")
