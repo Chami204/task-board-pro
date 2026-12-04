@@ -7,12 +7,12 @@ import uuid
 from threading import Lock
 
 from access import require_login
-from attachments import AttachmentUploadError, attachment_url, upload_files
+from attachments import AttachmentUploadError, upload_files
 from notifications import notifications, publish_assignment
 from sheets import get_all, append, headers_for_write, get_updates, append_update
 from logic import check_conflict
 
-st.set_page_config(layout="wide")
+st.set_page_config(page_title="Technician Task Board", layout="centered", initial_sidebar_state="collapsed")
 
 username, role, technician = require_login()
 can_assign = role in {"manager", "engineer"}
@@ -48,22 +48,22 @@ except ValueError as exc:
     st.error(str(exc))
     st.stop()
 
-st.title("🛠 Technician Task Board (PRO VERSION)")
+st.title("Technician Task Board")
 if st.session_state.pop("task_saved", False):
     st.success("Task added!")
 if st.session_state.pop("update_saved", False):
     st.success("Daily update saved.")
 if role == "technician":
     notifications(technician)
-st.sidebar.button("Refresh dashboard")
+st.button("Refresh dashboard")
 
 
 # ----------------------
 # SIDEBAR - VIEW SWITCH
 # ----------------------
-view = st.sidebar.radio(
+view = st.selectbox(
     "View Mode",
-    ["📊 Week View", "📅 Day View", "📋 Task Catalog", "Daily Updates"]
+    ["📅 Day View", "📊 Week View", "📋 Task Catalog", "Daily Updates"] + (["Assign Task"] if can_assign else [])
 )
 
 
@@ -73,10 +73,10 @@ view = st.sidebar.radio(
 def save_assignment(name, tech, scheduled_date, start, hours, project, files):
     name = name.strip()
     if not name:
-        st.sidebar.error("Enter a task name.")
+        st.error("Enter a task name.")
         return
     if files and not project:
-        st.sidebar.error("Enter a project name for these attachments.")
+        st.error("Enter a project name for these attachments.")
         return
 
     date_text = scheduled_date.isoformat()
@@ -89,7 +89,7 @@ def save_assignment(name, tech, scheduled_date, start, hours, project, files):
         try:
             conflict, task = check_conflict(get_all(), tech, date_text, start_text, end_text)
             if conflict:
-                st.sidebar.error(f"Conflict with: {task}")
+                st.error(f"Conflict with: {task}")
                 return
 
             stage = "checking or writing the Tasks headers"
@@ -97,7 +97,7 @@ def save_assignment(name, tech, scheduled_date, start, hours, project, files):
             task_id = str(uuid.uuid4())
             attachments = []
             if files:
-                stage = "uploading the attachment to Supabase"
+                stage = "uploading the attachment to Google Drive"
                 attachments = upload_files(files, tech, project, task_id)
 
             stage = "adding the task row to Google Sheets"
@@ -108,7 +108,7 @@ def save_assignment(name, tech, scheduled_date, start, hours, project, files):
                 attachments,
             )
         except AttachmentUploadError as exc:
-            st.sidebar.error(str(exc))
+            st.error(str(exc))
             return
         except Exception as exc:
             response = getattr(exc, "response", None)
@@ -118,9 +118,9 @@ def save_assignment(name, tech, scheduled_date, start, hours, project, files):
             detail = type(exc).__name__
             if str(status).isdigit() and 100 <= int(status) <= 599:
                 detail += f", HTTP {status}"
-            st.sidebar.error(f"Save stopped while {stage} ({detail}).")
+            st.error(f"Save stopped while {stage} ({detail}).")
             if isinstance(exc, ValueError) and stage == "reading and checking the existing tasks":
-                st.sidebar.caption(
+                st.caption(
                     "Check the start and end times on existing tasks for this technician and date."
                 )
             return
@@ -130,10 +130,10 @@ def save_assignment(name, tech, scheduled_date, start, hours, project, files):
     st.rerun()
 
 
-if can_assign:
-    st.sidebar.header("➕ Assign Task")
+if can_assign and view == "Assign Task":
+    st.header("➕ Assign Task")
 
-    with st.sidebar.form("assign_task", enter_to_submit=False):
+    with st.form("assign_task", enter_to_submit=False):
         name = st.text_input("Task Name")
         tech = st.selectbox("Technician", TECHS)
         d = st.date_input("Date", today)
@@ -156,25 +156,13 @@ def week_view():
 
     week = [today + timedelta(days=i) for i in range(6)]
 
-    cols = st.columns(7)
-    cols[0].write("TECH")
-
-    for i, d in enumerate(week):
-        cols[i+1].write(d.strftime("%a %d"))
-
-    for t in (TECHS if can_assign else [technician]):
-        row = [t]
-
-        for d in week:
-            day_tasks = df[(df["technician"] == t) & (df["date"] == str(d))]
-
-            load = day_tasks["hours"].sum() if not day_tasks.empty else 0
-
-            row.append(f"{load}h")
-
-        cols = st.columns(7)
-        for i, cell in enumerate(row):
-            cols[i].write(cell)
+    for day in week:
+        with st.container(border=True):
+            st.write(day.strftime("%A, %d %B"))
+            scheduled = df[df["date"] == day.isoformat()]
+            for person in (TECHS if can_assign else [technician]):
+                hours = scheduled.loc[scheduled["technician"] == person, "hours"].sum()
+                st.text(f"{person} · {hours:g} h")
 
 
 # ----------------------
@@ -207,28 +195,22 @@ def day_view():
 def catalog_view():
     st.subheader("📋 Task List")
 
-    st.dataframe(df.drop(columns=["attachments"], errors="ignore"))
-
-    if "attachments" not in df:
-        return
-    for _, task in df.iterrows():
-        try:
-            attachments = json.loads(task["attachments"] or "[]")
-        except (TypeError, ValueError):
-            continue
-        if attachments:
-            with st.expander(f"{task['technician']} / {task.get('project', '')} / {task['name']}"):
-                for attachment in attachments:
-                    try:
-                        if attachment.get("path"):
-                            url = attachment_url(attachment["path"])
-                        elif attachment.get("id"):
-                            url = f"https://drive.google.com/open?id={attachment['id']}"
-                        else:
-                            continue
-                        st.link_button(attachment["name"], url)
-                    except Exception:
-                        st.caption("Could not open this attachment. Reload and try again.")
+    if df.empty:
+        st.caption("No tasks to display.")
+    for task in df.to_dict("records"):
+        with st.expander(f"{task.get('name', 'Task')} · {task.get('date', '')}"):
+            st.write("Technician", task.get("technician", ""))
+            st.write("Project", task.get("project") or "—")
+            st.write("Time", f"{task.get('start', '')} – {task.get('end', '')}")
+            st.write("Hours", task.get("hours", ""))
+            st.write("Assigned by", task.get("assigned_by", ""))
+            try:
+                files = json.loads(task.get("attachments") or "[]")
+            except (ValueError, TypeError):
+                files = []
+            for item in files:
+                if item.get("id"):
+                    st.link_button(item["name"], f"https://drive.google.com/open?id={item['id']}")
 
 
 def task_key(task):
@@ -298,7 +280,12 @@ def daily_updates():
 
     if history:
         st.caption(f"Latest update: {history[-1]['status']}")
-        st.dataframe(list(reversed(history)), hide_index=True)
+        for entry in reversed(history):
+            with st.container(border=True):
+                st.write(entry["status"])
+                st.caption(f"{entry['date']} · {entry['username']}")
+                if entry["notes"]:
+                    st.text(entry["notes"])
     else:
         st.caption("No daily updates yet.")
 
