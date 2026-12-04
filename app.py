@@ -66,7 +66,7 @@ if st.session_state.pop("update_saved", False):
     st.success("Your update and any attached files were saved successfully.")
 views = ["Projects", "📅 Day View", "📊 Week View", "📋 Task Catalog"]
 if can_assign:
-    views.insert(0, "Assign Task")
+    views.append("Assign Task")
 view = st.radio("Dashboard view", views, horizontal=True, key=f"dashboard_{role}_{username}")
 
 
@@ -253,7 +253,7 @@ def daily_updates():
         return
     def project_name(t):
         return t.get("project") or f"Task {task_key(t)}"
-    project = st.selectbox("Open project", sorted({project_name(t) for t in records}), index=None)
+    project = st.selectbox("Open project", sorted({project_name(t) for t in records}), index=0)
     if project is None:
         return
     tasks = {task_key(t): t for t in records if project_name(t) == project}
@@ -279,9 +279,10 @@ def daily_updates():
     ))
     history = [u for u in updates if str(u.get("task_id")) == selected_id]
     if can_assign:
+        st.subheader("Manager / Engineer Comment")
         with st.form(f"staff_comment_{selected_id}", enter_to_submit=False):
             comment = st.text_area("Manager or engineer comment", max_chars=2000)
-            save_comment = st.form_submit_button("Save comment")
+            save_comment = st.form_submit_button("Post comment")
 
         if save_comment:
             if not comment.strip():
