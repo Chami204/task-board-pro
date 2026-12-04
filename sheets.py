@@ -232,6 +232,32 @@ def get_updates():
 
 
 def append_update(record):
-    update_sheet(create=True).append_row(
-        [record[key] for key in UPDATE_COLUMNS], value_input_option="RAW"
+    sheet = connect().open("TaskBoard").worksheet("Task Updates")
+    headers = sheet.row_values(1)
+
+    # Keep the existing columns and add any missing update fields.
+    fields = [
+        "task_id", "date", "status", "notes", "username",
+        "technician", "saved_at", "attachments", "project",
+    ]
+
+    files = json.loads(record.get("attachments") or "[]")
+    values = dict(record)
+
+    for index, file in enumerate(files, start=1):
+        if file.get("id"):
+            column = f"attachment_{index}_link"
+            fields.append(column)
+            values[column] = f"https://drive.google.com/open?id={file['id']}"
+
+    missing = [field for field in fields if field not in headers]
+    if missing:
+        write_headers(sheet, len(headers) + 1, missing)
+        headers.extend(missing)
+
+    sheet.append_row(
+        [values.get(column, "") for column in headers],
+        value_input_option="RAW",
+        insert_data_option="INSERT_ROWS",
+        table_range="A1",
     )
