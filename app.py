@@ -17,7 +17,7 @@ from sheets import get_all, append, headers_for_write, get_updates, append_updat
 from sheets import task_sheet, task_headers
 from gspread.utils import rowcol_to_a1
 
-st.set_page_config(page_title="R&D Alumex PLC", layout="centered", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Project Records", layout="centered", initial_sidebar_state="collapsed")
 
 def brand_header():
     logo_path = Path(__file__).with_name("alumex-logo.png")
