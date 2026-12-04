@@ -3,6 +3,7 @@ import pandas as pd
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from html import escape
+from pathlib import Path
 import base64
 import requests
 import json
@@ -18,6 +19,29 @@ from gspread.utils import rowcol_to_a1
 
 st.set_page_config(page_title="R&D Alumex PLC", layout="centered", initial_sidebar_state="collapsed")
 
+def brand_header():
+    logo_path = Path(__file__).with_name("alumex-logo.png")
+    if logo_path.is_file():
+        encoded = base64.b64encode(logo_path.read_bytes()).decode("ascii")
+        brand = f'<img alt="Alumex" src="data:image/png;base64,{encoded}">'
+    else:
+        brand = '<span class="ax-wordmark">Alumex PLC</span>'
+    st.html("""
+    <style>
+    .ax-banner {display:flex;align-items:center;justify-content:space-between;gap:1rem;
+      background:linear-gradient(115deg,#102f46 0%,#194d64 70%,#216276 100%);
+      color:white;padding:clamp(1rem,3vw,1.7rem);border-radius:14px;
+      border-bottom:4px solid #79c6ba;margin-bottom:1rem}
+    .ax-banner img {display:block;max-width:min(43vw,172px);max-height:58px;
+      object-fit:contain;background:white;padding:8px 12px;border-radius:6px}
+    .ax-wordmark {font:700 clamp(1.2rem,4vw,1.8rem)/1.2 system-ui;color:white}
+    .ax-unit {font:550 clamp(.78rem,2.6vw,1rem)/1.3 system-ui;color:#edfaf8;text-align:right}
+    .tb-scroll {border:1px solid #8292a570;border-radius:10px}
+    </style>
+    """ + f'<header class="ax-banner">{brand}<span class="ax-unit">Research &amp; Development</span></header>')
+
+
+brand_header()
 username, role, technician = require_login()
 can_assign = role in {"manager", "engineer"}
 today = datetime.now(ZoneInfo("Asia/Colombo")).date()
@@ -63,7 +87,7 @@ except ValueError as exc:
     st.stop()
 
 st.title(f"{role.title()} Dashboard")
-st.caption(f"Signed in as {username}")
+st.caption(f"{username} · {today:%A, %d %B %Y}")
 if st.session_state.pop("edit_saved", False):
     st.success("Task changes saved.")
 if st.session_state.pop("task_saved", False):
@@ -275,10 +299,10 @@ def schedule_table(headers, body, caption, width):
     .tb-scroll {{overflow:auto; max-width:100%; max-height:65vh; max-height:65dvh; isolation:isolate;}}
     .tb-schedule {{border-collapse:separate;border-spacing:0;width:100%;font-size:.9rem;}}
     .tb-schedule th,.tb-schedule td {{padding:.5rem;border:1px solid #8292a570;vertical-align:top;text-align:left;}}
-    .tb-schedule thead th {{position:sticky;top:0;z-index:2;background:#24445c;color:white;}}
+    .tb-schedule thead th {{position:sticky;top:0;z-index:2;background:#17455b;color:white;}}
     .tb-schedule thead th:first-child {{left:0;z-index:3;}}
-    .tb-schedule tbody th[scope='row'] {{position:sticky;left:0;z-index:1;background:#24445c;color:white;white-space:nowrap;}}
-    .tb-event {{border-inline-start:3px solid #2289ac;padding:.2rem .4rem;margin-bottom:.4rem;overflow-wrap:anywhere;}}
+    .tb-schedule tbody th[scope='row'] {{position:sticky;left:0;z-index:1;background:#17455b;color:white;white-space:nowrap;}}
+    .tb-event {{border-inline-start:3px solid #319b92;padding:.2rem .4rem;margin-bottom:.4rem;overflow-wrap:anywhere;}}
     </style>
     <div class="tb-scroll" tabindex="0" role="region" aria-label="{escape(caption)}">
     <table class="tb-schedule" style="min-width:{int(width)}px">
