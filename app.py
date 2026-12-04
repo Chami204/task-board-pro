@@ -62,6 +62,8 @@ st.title(f"{role.title()} Dashboard")
 st.caption(f"Signed in as {username}")
 if st.session_state.pop("task_saved", False):
     st.success("Task added!")
+    if warning := st.session_state.pop("assignment_comment_warning", ""):
+        st.warning(warning)
 if st.session_state.pop("update_saved", False):
     st.success("Your update and any attached files were saved successfully.")
 views = ["Projects", "📅 Day View", "📊 Week View", "📋 Task Catalog"]
@@ -73,7 +75,7 @@ view = st.radio("Dashboard view", views, horizontal=True, key=f"dashboard_{role}
 # ----------------------
 # ADD TASK FORM
 # ----------------------
-def save_assignment(name, tech, scheduled_date, start, hours, project, files):
+def save_assignment(name, tech, scheduled_date, start, hours, project, files, comment):
     name = name.strip()
     if not name:
         st.error("Enter a task name.")
@@ -128,6 +130,34 @@ def save_assignment(name, tech, scheduled_date, start, hours, project, files):
                 )
             return
 
+        if comment.strip():
+            record = {
+                "task_id": task_id,
+                "project": project,
+                "date": today.isoformat(),
+                "status": "Pending",
+                "notes": comment.strip(),
+                "username": username,
+                "technician": tech,
+                "saved_at": datetime.now(timezone.utc).isoformat(),
+                "attachments": "[]",
+            }
+            try:
+                append_update(record)
+            except Exception:
+                try:
+                    found = any(
+                        row.get("task_id") == task_id and row.get("saved_at") == record["saved_at"]
+                        for row in get_updates()
+                    )
+                except Exception:
+                    found = False
+                if not found:
+                    st.session_state.assignment_comment_warning = (
+                        "The task was saved, but its comment could not be confirmed. "
+                        "Open the task in Projects and check its history before posting the comment again."
+                    )
+
     publish_assignment(tech, task_id, name, project, date_text, start_text)
     st.session_state.task_saved = True
     st.rerun()
@@ -144,11 +174,12 @@ if can_assign and view == "Assign Task":
         hours = st.number_input("Hours", 0.5, 12.0, step=0.5)
         st.caption(f"Assigned by {username}")
         project = st.text_input("Project Name", max_chars=150).strip()
+        comment = st.text_area("Assignment comment (optional)", max_chars=2000)
         files = st.file_uploader("Attachments", accept_multiple_files=True)
         submitted = st.form_submit_button("Save Task")
 
     if submitted:
-        save_assignment(name, tech, d, start, hours, project, files)
+        save_assignment(name, tech, d, start, hours, project, files, comment)
 
 
 # ----------------------
