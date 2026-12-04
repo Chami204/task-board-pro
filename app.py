@@ -14,7 +14,7 @@ from notifications import notifications, publish_assignment
 from sheets import get_all, append, headers_for_write, get_updates, append_update, get_users
 from logic import check_conflict
 
-st.set_page_config(page_title="Technician Task Board", layout="centered", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="R&D Alumex PLC", layout="centered", initial_sidebar_state="collapsed")
 
 username, role, technician = require_login()
 can_assign = role in {"manager", "engineer"}
