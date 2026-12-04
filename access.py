@@ -48,7 +48,7 @@ def require_login():
             st.stop()
         return username, role, account["technician"]
 
-    st.title("R&D Alumex PLC")
+    st.title("Project Records")
     with st.form("login", clear_on_submit=True):
         username = st.text_input("Username")
         password = st.text_input("Password", type="password")
