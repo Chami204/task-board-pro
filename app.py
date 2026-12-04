@@ -55,7 +55,7 @@ st.caption(f"Signed in as {username}")
 if st.session_state.pop("task_saved", False):
     st.success("Task added!")
 if st.session_state.pop("update_saved", False):
-    st.success("Daily update saved.")
+    st.success("Your update and any attached files were saved successfully.")
 views = ["Projects", "📅 Day View", "📊 Week View", "📋 Task Catalog"]
 if can_assign:
     views.insert(0, "Assign Task")
@@ -290,8 +290,14 @@ def daily_updates():
                             "files": [{"name": f.name, "type": f.type or "application/octet-stream",
                                        "content": base64.b64encode(f.getvalue()).decode("ascii")} for f in files],
                         })
-                        if response.get("action") != "comment" or len(response["attachments"]) != len(files):
-                            raise ValueError("Unexpected Drive response.")
+                        uploaded = response.get("attachments")
+                        if (
+                            not isinstance(uploaded, list)
+                            or len(uploaded) != len(files)
+                            or not all(isinstance(f, dict) and f.get("id") for f in uploaded)
+                        ):
+                            raise ValueError("Drive did not confirm every attachment.")
+                            
                         append_update({
                             "attachments": json.dumps(response["attachments"]),
                             "project": project,
