@@ -50,23 +50,16 @@ except ValueError as exc:
     st.error(str(exc))
     st.stop()
 
-st.title("Technician Task Board")
+st.title(f"{role.title()} Dashboard")
+st.caption(f"Signed in as {username}")
 if st.session_state.pop("task_saved", False):
     st.success("Task added!")
 if st.session_state.pop("update_saved", False):
     st.success("Daily update saved.")
-if role == "technician":
-    notifications(technician)
-st.button("Refresh dashboard")
-
-
-# ----------------------
-# SIDEBAR - VIEW SWITCH
-# ----------------------
-view = st.selectbox(
-    "View Mode",
-    (["Projects", "📅 Day View", "📊 Week View", "📋 Task Catalog"] if role == "technician" else ["📅 Day View", "Projects", "📊 Week View", "📋 Task Catalog"]) + (["Assign Task"] if can_assign else [])
-)
+views = ["Projects", "📅 Day View", "📊 Week View", "📋 Task Catalog"]
+if can_assign:
+    views.insert(0, "Assign Task")
+view = st.radio("Dashboard view", views, horizontal=True, key=f"dashboard_{role}_{username}")
 
 
 # ----------------------
@@ -342,3 +335,8 @@ elif view == "📋 Task Catalog":
 
 elif view == "Projects":
     daily_updates()
+
+
+st.button("Refresh dashboard")
+if role == "technician":
+    notifications(technician)
