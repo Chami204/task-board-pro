@@ -10,7 +10,7 @@ from gspread.utils import rowcol_to_a1
 TASK_COLUMNS = ["name", "date", "start", "end", "hours", "technician", "assigned_by"]
 EXTRA = ["project", "attachments"]
 USER_COLUMNS = ["username", "password_hash", "technician", "role"]
-UPDATE_COLUMNS = ["task_id", "date", "status", "notes", "username", "technician", "saved_at"]
+UPDATE_COLUMNS = ["task_id", "date", "status", "notes", "username", "technician", "saved_at", "attachments", "project"]
 
 
 @st.cache_resource
@@ -219,6 +219,8 @@ def update_sheet(create=False):
         headers = sheet.row_values(1)
         if not headers and not sheet.get_all_values():
             write_headers(sheet, 1, UPDATE_COLUMNS)
+        elif headers == UPDATE_COLUMNS[:7]:
+            write_headers(sheet, 8, UPDATE_COLUMNS[7:])
         elif headers != UPDATE_COLUMNS:
             raise ValueError("Check the headers in Task Updates.")
     return sheet
