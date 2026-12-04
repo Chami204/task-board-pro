@@ -5,7 +5,6 @@ from gspread.exceptions import APIError, SpreadsheetNotFound
 
 from sheets import get_users
 
-
 def require_login():
     try:
         accounts = get_users()
@@ -49,7 +48,7 @@ def require_login():
             st.stop()
         return username, role, account["technician"]
 
-    st.title("Technician Task Board")
+    st.title("R&D Alumex PLC")
     with st.form("login", clear_on_submit=True):
         username = st.text_input("Username")
         password = st.text_input("Password", type="password")
