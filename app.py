@@ -257,9 +257,15 @@ def daily_updates():
     st.markdown("#### Project attachments")
     for key, task in tasks.items():
         show_files(task, task["technician"], project, "task-" + key)
-    for index, entry in enumerate(updates):
-        show_files(entry, entry["technician"], entry.get("project") or project,
-                   f"comment-{index}", comment=True)
+    if can_assign:
+        for index, entry in enumerate(updates):
+            show_files(
+                entry,
+                entry["technician"],
+                entry.get("project") or project,
+                f"comment-{index}",
+                comment=True,
+            )
     selected_id = st.selectbox("Task", list(tasks), format_func=lambda k: (
         f"{tasks[k].get('name', '')} · {tasks[k].get('date', '')} · {tasks[k].get('technician', '')}"
     ))
