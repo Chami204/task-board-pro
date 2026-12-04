@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+from html import escape
 import base64
 import requests
 import json
@@ -19,6 +20,8 @@ st.set_page_config(page_title="R&D Alumex PLC", layout="centered", initial_sideb
 username, role, technician = require_login()
 can_assign = role in {"manager", "engineer"}
 today = datetime.now(ZoneInfo("Asia/Colombo")).date()
+WORK_START = 5 * 60
+WORK_END = 23 * 60 + 55
 STATUSES = ["Pending", "Started", "Completed"]
 
 
@@ -87,6 +90,10 @@ def save_assignment(name, tech, scheduled_date, start, hours, project, files, co
     date_text = scheduled_date.isoformat()
     start_text = start.strftime("%H:%M")
     end = datetime.combine(scheduled_date, start) + timedelta(hours=hours)
+    if (start.hour * 60 + start.minute < WORK_START or end.date() != scheduled_date
+            or end.hour * 60 + end.minute > WORK_END):
+        st.error("Schedule the entire task between 5:00 AM and 11:55 PM on the selected day.")
+        return
     end_text = end.strftime("%H:%M")
 
     stage = "reading and checking the existing tasks"
@@ -170,7 +177,7 @@ if can_assign and view == "Assign Task":
         name = st.text_input("Task Name")
         tech = st.selectbox("Technician", TECHS)
         d = st.date_input("Date", today)
-        start = st.time_input("Start")
+        start = st.time_input("Start", value=datetime.strptime("08:00", "%H:%M").time(), step=300)
         hours = st.number_input("Hours", 0.5, 12.0, step=0.5)
         st.caption(f"Assigned by {username}")
         project = st.text_input("Project Name", max_chars=150).strip()
@@ -182,45 +189,100 @@ if can_assign and view == "Assign Task":
         save_assignment(name, tech, d, start, hours, project, files, comment)
 
 
-# ----------------------
-# WEEK VIEW (like your HTML grid)
-# ----------------------
+
+
+def clock_label(minutes):
+    hour, minute = divmod(minutes, 60)
+    return f"{hour % 12 or 12}:{minute:02d} {'AM' if hour < 12 else 'PM'}"
+
+
+def clock_minutes(value):
+    for fmt in ("%H:%M", "%H:%M:%S", "%I:%M %p"):
+        try:
+            parsed = datetime.strptime(str(value).strip().upper(), fmt)
+            return parsed.hour * 60 + parsed.minute
+        except ValueError:
+            continue
+    return None
+
+
+def task_card(row):
+    start, end = clock_minutes(row.get("start")), clock_minutes(row.get("end"))
+    times = " – ".join(clock_label(m) for m in (start, end) if m is not None)
+    labels = [times, str(row.get("technician") or ""), str(row.get("project") or "")]
+    detail = " · ".join(escape(part) for part in labels if part)
+    return (f'<div class="tb-event"><strong>{escape(str(row.get("name") or "Untitled task"))}</strong>'
+            f'<br><small>{detail}</small></div>')
+
+
+def schedule_table(headers, body, caption, width):
+    headings = "".join(f'<th scope="col">{escape(h)}</th>' for h in headers)
+    st.html(f"""
+    <style>
+    .tb-scroll {{overflow-x:auto; max-width:100%;}}
+    .tb-schedule {{border-collapse:separate;border-spacing:0;width:100%;font-size:.9rem;}}
+    .tb-schedule th,.tb-schedule td {{padding:.5rem;border:1px solid #8292a570;vertical-align:top;text-align:left;}}
+    .tb-schedule thead th {{background:#24445c;color:white;}}
+    .tb-schedule tbody th {{white-space:nowrap;}}
+    .tb-event {{border-inline-start:3px solid #2289ac;padding:.2rem .4rem;margin-bottom:.4rem;overflow-wrap:anywhere;}}
+    </style>
+    <div class="tb-scroll" tabindex="0" role="region" aria-label="{escape(caption)}">
+    <table class="tb-schedule" style="min-width:{int(width)}px">
+    <thead><tr>{headings}</tr></thead><tbody>{body}</tbody></table></div>
+    """)
+
+
 def week_view():
-    st.subheader("📊 Week Overview")
+    st.subheader("Weekly calendar")
+    selected = st.date_input("Choose a date in the week", today)
+    monday = selected - timedelta(days=selected.weekday())
+    days = [monday + timedelta(days=i) for i in range(7)]
+    st.caption(f"{days[0]:%d %b %Y} – {days[-1]:%d %b %Y} · Sri Lanka time")
+    cells = []
+    for day in days:
+        records = df[df["date"] == day.isoformat()].to_dict("records")
+        records.sort(key=lambda row: (clock_minutes(row.get("start")) is None,
+                                      clock_minutes(row.get("start")), str(row.get("technician", ""))))
+        cells.append("<td>" + ("".join(task_card(row) for row in records) or "—") + "</td>")
+    schedule_table([day.strftime("%a %d %b") for day in days],
+                   "<tr>" + "".join(cells) + "</tr>", "Weekly calendar", 950)
 
-    week = [today + timedelta(days=i) for i in range(6)]
 
-    for day in week:
-        with st.container(border=True):
-            st.write(day.strftime("%A, %d %B"))
-            scheduled = df[df["date"] == day.isoformat()]
-            for person in (TECHS if can_assign else [technician]):
-                hours = scheduled.loc[scheduled["technician"] == person, "hours"].sum()
-                st.text(f"{person} · {hours:g} h")
-
-
-# ----------------------
-# DAY VIEW (timeline style)
-# ----------------------
 def day_view():
-    st.subheader("📅 Day Timeline")
-
-    selected = st.date_input("Select Day", today)
-
-    day_tasks = df[df["date"] == str(selected)]
-
-    for tech in (TECHS if can_assign else [technician]):
-        st.markdown(f"### {tech}")
-
-        tasks = day_tasks[day_tasks["technician"] == tech]
-
-        if tasks.empty:
-            st.write("No tasks")
-        else:
-            for _, t in tasks.iterrows():
-                st.write(
-                    f"🟦 {t['name']} | {t['start']} - {t['end']} | {t['hours']}h"
-                )
+    st.subheader("Daily timetable")
+    selected = st.date_input("Choose day", today)
+    st.caption("5:00 AM – 11:55 PM · Sri Lanka time")
+    records = df[df["date"] == selected.isoformat()].to_dict("records")
+    people = list(dict.fromkeys([*TECHS, *(str(r["technician"]) for r in records)]))
+    if not people:
+        st.info("No technicians or tasks for this day.")
+        return
+    boundaries = set(range(WORK_START, WORK_END, 60)) | {WORK_END}
+    scheduled, other = [], []
+    for row in records:
+        start, end = clock_minutes(row.get("start")), clock_minutes(row.get("end"))
+        if start is None or end is None or end <= start or end <= WORK_START or start >= WORK_END:
+            other.append(row)
+            continue
+        left, right = max(start, WORK_START), min(end, WORK_END)
+        boundaries.update((left, right))
+        scheduled.append((left, right, row))
+    cuts = sorted(boundaries)
+    body = []
+    for left, right in zip(cuts, cuts[1:]):
+        cells = [f'<th scope="row">{clock_label(left)} – {clock_label(right)}</th>']
+        for person in people:
+            blocks = []
+            for begin, finish, row in scheduled:
+                if begin <= left < finish and row["technician"] == person:
+                    blocks.append(task_card(row) if left == begin else
+                                  f'<small>↳ {escape(str(row.get("name") or "Untitled task"))}</small>')
+            cells.append("<td>" + ("<br>".join(blocks) or "—") + "</td>")
+        body.append("<tr>" + "".join(cells) + "</tr>")
+    schedule_table(["Time", *people], "".join(body), "Daily timetable", 165 + 155 * len(people))
+    if other:
+        with st.expander("Other recorded times for this date"):
+            st.dataframe(pd.DataFrame(other)[["name", "technician", "start", "end"]], hide_index=True)
 
 
 # ----------------------
