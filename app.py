@@ -11,7 +11,7 @@ from threading import Lock
 from access import require_login
 from attachments import AttachmentUploadError, upload_files
 from notifications import notifications, publish_assignment
-from sheets import get_all, append, headers_for_write, get_updates, append_update
+from sheets import get_all, append, headers_for_write, get_updates, append_update, get_users
 from logic import check_conflict
 
 st.set_page_config(page_title="Technician Task Board", layout="centered", initial_sidebar_state="collapsed")
@@ -27,7 +27,15 @@ def assignment_lock():
     return Lock()
 
 
-TECHS = ["Dinidu", "Buddhika", "Kosala"]
+if can_assign:
+    TECHS = sorted({
+        account["technician"]
+        for account in get_users().values()
+        if account["technician"] and account["role"] in ("technician", "")
+    }, key=str.casefold)
+else:
+    TECHS = [technician]
+    
 
 # ----------------------
 # LOAD DATA
