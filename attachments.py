@@ -3,6 +3,7 @@ import json
 import re
 from mimetypes import guess_type
 from urllib.parse import quote
+import base64
 
 import requests
 import streamlit as st
@@ -110,44 +111,47 @@ def storage_settings():
 
 
 def upload_files(files, technician, project, task_id):
-    if sum(file.size for file in files) > MAX_BYTES:
-        raise ValueError("Attachments must total 10 MB or less per task.")
+    if sum(file.size for file in files) > 10 * 1024 * 1024:
+        raise AttachmentUploadError("Attachments must total 10 MB or less.")
 
-    base, headers, bucket = storage_settings()
-    object_url = f"{base}/object/{bucket}"
-    technician_folder = safe_path_part(technician)
-    project_folder = safe_path_part(project)
-    uploaded = []
+    settings = st.secrets.get("drive_upload", {})
+    url = str(settings.get("web_app_url", "")).strip()
+    secret = str(settings.get("secret", "")).strip()
+
+    if not url.startswith("https://script.google.com/") or not url.endswith("/exec"):
+        raise AttachmentUploadError("Check drive_upload.web_app_url in Streamlit Secrets.")
+    if not secret:
+        raise AttachmentUploadError("Add drive_upload.secret to Streamlit Secrets.")
+
+    payload = {
+        "secret": secret,
+        "technician": technician,
+        "project": project,
+        "task_id": task_id,
+        "files": [
+            {
+                "name": file.name,
+                "type": file.type or "application/octet-stream",
+                "content": base64.b64encode(file.getvalue()).decode("ascii"),
+            }
+            for file in files
+        ],
+    }
 
     try:
-        for index, file in enumerate(files, start=1):
-            filename = safe_path_part(file.name)
-            path = f"{technician_folder}/{project_folder}/{task_id}-{index}-{filename}"
-            content_type = guess_type(filename)[0] or "application/octet-stream"
-            response = requests.post(
-                f"{object_url}/{quote(path, safe='/')}",
-                headers=headers,
-                files={"file": (filename, file.getvalue(), content_type)},
-                timeout=30,
-                allow_redirects=False,
-            )
-            check_upload_response(response, headers['apikey'])
-            uploaded.append({"name": file.name, "path": path})
-    except Exception:
-        if uploaded:
-            try:
-                requests.delete(
-                    object_url,
-                    headers=headers,
-                    json={"prefixes": [item["path"] for item in uploaded]},
-                    timeout=15,
-                    allow_redirects=False,
-                )
-            except requests.RequestException:
-                pass
-        raise
+        response = requests.post(url, json=payload, timeout=90)
+        response.raise_for_status()
+        result = response.json()
+    except (requests.RequestException, ValueError) as error:
+        raise AttachmentUploadError(
+            "Could not confirm the Drive upload. Check the project folder before "
+            "retrying. Also check the /exec URL and the web app access setting."
+        ) from error
 
-    return uploaded
+    if not result.get("ok"):
+        raise AttachmentUploadError(result.get("error", "Google Drive upload failed."))
+
+    return result["attachments"]
 
 
 def attachment_url(path):
