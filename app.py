@@ -278,6 +278,43 @@ def daily_updates():
         f"{tasks[k].get('name', '')} · {tasks[k].get('date', '')} · {tasks[k].get('technician', '')}"
     ))
     history = [u for u in updates if str(u.get("task_id")) == selected_id]
+        if can_assign:
+        with st.form(f"staff_comment_{selected_id}", enter_to_submit=False):
+            comment = st.text_area("Manager or engineer comment", max_chars=2000)
+            save_comment = st.form_submit_button("Save comment")
+
+        if save_comment:
+            if not comment.strip():
+                st.warning("Enter a comment before saving.")
+            else:
+                try:
+                    with assignment_lock():
+                        # Read the latest status in case the technician just updated it.
+                        current = [
+                            row for row in get_updates()
+                            if str(row.get("task_id")) == selected_id
+                        ]
+                        status = current[-1]["status"] if current else "Pending"
+
+                        append_update({
+                            "task_id": selected_id,
+                            "project": project,
+                            "date": today.isoformat(),
+                            "status": status,
+                            "notes": comment.strip(),
+                            "username": username,
+                            "technician": tasks[selected_id]["technician"],
+                            "saved_at": datetime.now(timezone.utc).isoformat(),
+                            "attachments": "[]",
+                        })
+                except Exception:
+                    st.error("Could not confirm the save. Check the task history before retrying.")
+                else:
+                    st.session_state["staff_comment_saved"] = True
+                    st.rerun()
+
+        if st.session_state.pop("staff_comment_saved", False):
+            st.success("Your comment was saved to Task Updates.")
     if role == "technician":
         with st.form(f"daily_update_{selected_id}", clear_on_submit=True, enter_to_submit=False):
             update_date = st.date_input("Update date", today, max_value=today)
@@ -334,7 +371,7 @@ def daily_updates():
         for entry in reversed(history):
             with st.container(border=True):
                 st.write(entry["status"])
-                st.caption(f"{entry['date']} · {entry['username']}")
+                st.caption(f"{entry['date']} · Comment by {entry['username']}")
                 if entry["notes"]:
                     st.text(entry["notes"])
     else:
