@@ -2,6 +2,8 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+import base64
+import requests
 import json
 import uuid
 from threading import Lock
@@ -17,7 +19,7 @@ st.set_page_config(page_title="Technician Task Board", layout="centered", initia
 username, role, technician = require_login()
 can_assign = role in {"manager", "engineer"}
 today = datetime.now(ZoneInfo("Asia/Colombo")).date()
-STATUSES = ["In progress", "Blocked", "Completed"]
+STATUSES = ["Pending", "Started", "Completed"]
 
 
 @st.cache_resource
@@ -63,7 +65,7 @@ st.button("Refresh dashboard")
 # ----------------------
 view = st.selectbox(
     "View Mode",
-    ["📅 Day View", "📊 Week View", "📋 Task Catalog", "Daily Updates"] + (["Assign Task"] if can_assign else [])
+    (["Projects", "📅 Day View", "📊 Week View", "📋 Task Catalog"] if role == "technician" else ["📅 Day View", "Projects", "📊 Week View", "📋 Task Catalog"]) + (["Assign Task"] if can_assign else [])
 )
 
 
@@ -204,13 +206,38 @@ def catalog_view():
             st.write("Time", f"{task.get('start', '')} – {task.get('end', '')}")
             st.write("Hours", task.get("hours", ""))
             st.write("Assigned by", task.get("assigned_by", ""))
+            st.caption("Open Projects to download attachments.")
+
+
+def drive_request(payload):
+    config = st.secrets["drive_upload"]
+    response = requests.post(config["web_app_url"], json={**payload, "secret": config["secret"]}, timeout=90)
+    response.raise_for_status()
+    result = response.json()
+    if not result.get("ok"):
+        raise ValueError(result.get("error", "Drive request failed."))
+    return result
+
+
+def show_files(record, tech, project, prefix, comment=False):
+    try:
+        items = json.loads(record.get("attachments") or "[]")
+    except (TypeError, ValueError):
+        items = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        key = f"{prefix}-{index}-{item['id']}"
+        name = item.get("name") or "Attachment"
+        if st.button(f"Prepare download · {name}", key=key):
             try:
-                files = json.loads(task.get("attachments") or "[]")
-            except (ValueError, TypeError):
-                files = []
-            for item in files:
-                if item.get("id"):
-                    st.link_button(item["name"], f"https://drive.google.com/open?id={item['id']}")
+                result = drive_request({"action":"download", "technician": tech, "project": project,
+                                        "commentFile": comment, "fileId": item["id"]})
+                content = base64.b64decode(result["content"], validate=True)
+                st.download_button(f"Download {name}", content, file_name=name,
+                                   key=key + "-download", on_click="ignore")
+            except Exception:
+                st.error("Could not prepare the download. Check the Apps Script deployment and file location.")
 
 
 def task_key(task):
@@ -218,42 +245,63 @@ def task_key(task):
 
 
 def daily_updates():
-    st.subheader("Daily Updates")
-    tasks = {
-        task_key(task): task
-        for task in df.to_dict("records")
-        if task_key(task)
-    }
-    if not tasks:
-        st.info("No assigned tasks to update yet.")
+    st.subheader("Projects")
+    records = [t for t in df.to_dict("records") if task_key(t)]
+    if not records:
+        st.info("No assigned projects yet.")
         return
-
-    selected_id = st.selectbox(
-        "Task",
-        list(tasks),
-        format_func=lambda key: (
-            f"{tasks[key].get('name') or 'Untitled task'} · "
-            f"{tasks[key].get('technician', '')} · {tasks[key].get('date', '')}"
-        ),
-    )
-
+    def project_name(t):
+        return t.get("project") or f"Task {task_key(t)}"
+    project = st.selectbox("Open project", sorted({project_name(t) for t in records}), index=None)
+    if project is None:
+        return
+    tasks = {task_key(t): t for t in records if project_name(t) == project}
+    try:
+        updates = [u for u in get_updates() if str(u.get("task_id")) in tasks]
+    except Exception:
+        st.error("Could not read daily updates. Refresh the dashboard to retry.")
+        return
+    st.markdown("#### Project attachments")
+    for key, task in tasks.items():
+        show_files(task, task["technician"], project, "task-" + key)
+    for index, entry in enumerate(updates):
+        show_files(entry, entry["technician"], entry.get("project") or project,
+                   f"comment-{index}", comment=True)
+    selected_id = st.selectbox("Task", list(tasks), format_func=lambda k: (
+        f"{tasks[k].get('name', '')} · {tasks[k].get('date', '')} · {tasks[k].get('technician', '')}"
+    ))
+    history = [u for u in updates if str(u.get("task_id")) == selected_id]
     if role == "technician":
-        with st.form("daily_update", enter_to_submit=False):
+        with st.form(f"daily_update_{selected_id}", clear_on_submit=True, enter_to_submit=False):
             update_date = st.date_input("Update date", today, max_value=today)
-            status = st.selectbox("Status", STATUSES)
-            notes = st.text_area("Progress notes", max_chars=2000)
+            status = st.radio("Status", STATUSES, index=None, horizontal=True)
+            notes = st.text_area("Technician comment", max_chars=2000)
+            files = st.file_uploader("Attach photos or documents", accept_multiple_files=True)
             submitted = st.form_submit_button("Save daily update")
-        if submitted:
+        if submitted and (status is None or sum(f.size for f in files) > 10 * 1024 * 1024):
+            st.error("Select a status and keep attachments within 10 MB total.")
+        elif submitted:
             with assignment_lock():
                 try:
                     owns_task = any(
-                        task_key(task) == selected_id and task.get("technician") == technician
+                        task_key(task) == selected_id and task.get("technician") == technician and project_name(task) == project
                         for task in get_all()
                     )
                     if not owns_task:
                         st.error("This task is no longer assigned to you.")
                     else:
+                        response = drive_request({
+                            "action": "comment", "technician": technician, "project": project,
+                            "task_id": f"{selected_id}-{uuid.uuid4()}", "username": username,
+                            "date": update_date.isoformat(), "status": status, "notes": notes.strip(),
+                            "files": [{"name": f.name, "type": f.type or "application/octet-stream",
+                                       "content": base64.b64encode(f.getvalue()).decode("ascii")} for f in files],
+                        })
+                        if response.get("action") != "comment" or len(response["attachments"]) != len(files):
+                            raise ValueError("Unexpected Drive response.")
                         append_update({
+                            "attachments": json.dumps(response["attachments"]),
+                            "project": project,
                             "task_id": selected_id,
                             "date": update_date.isoformat(),
                             "status": status,
@@ -267,16 +315,6 @@ def daily_updates():
                     st.error("Could not confirm the update. Check the history before retrying.")
             if st.session_state.get("update_saved"):
                 st.rerun()
-
-    try:
-        history = [
-            {key: row.get(key, "") for key in ("date", "status", "notes", "username")}
-            for row in get_updates()
-            if str(row.get("task_id")) == selected_id
-        ]
-    except Exception:
-        st.error("Could not read the Task Updates worksheet.")
-        return
 
     if history:
         st.caption(f"Latest update: {history[-1]['status']}")
@@ -302,5 +340,5 @@ elif view == "📅 Day View":
 elif view == "📋 Task Catalog":
     catalog_view()
 
-elif view == "Daily Updates":
+elif view == "Projects":
     daily_updates()
