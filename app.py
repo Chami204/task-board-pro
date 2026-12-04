@@ -528,15 +528,34 @@ def edit_my_tasks():
     if not mine:
         st.info("No tasks were created under your username.")
         return
-    key = st.selectbox("Task to edit", list(mine), format_func=lambda k:
-                       f"{mine[k]['name']} · {mine[k]['technician']} · {mine[k]['date']}")
-    state_key = f"edit_snapshot_{username}"
-    if st.session_state.get(state_key, {}).get("key") != key:
-        st.session_state[state_key] = {"key": key, "row": mine[key]}
+    projects = {}
+    for key, row in mine.items():
+        project_name = (row.get("project") or "").strip()
+        projects.setdefault(project_name, []).append((key, row))
+
+    selected = st.selectbox(
+        "Choose a project to edit",
+        sorted(projects, key=str.casefold),
+        index=None,
+        format_func=lambda value: value or "(No project assigned)",
+    )
+    if selected is None:
+        return
+    assignments = projects[selected]
+    for key, row in assignments:
+        label = f"{row['name']} · {row['technician']} · {row['date']} · {row['start']}"
+        with st.expander(label, expanded=len(assignments) == 1):
+            edit_assignment(key, row)
+
+
+def edit_assignment(key, row):
+    state_key = f"edit_snapshot_{username}_{key}"
+    if state_key not in st.session_state:
+        st.session_state[state_key] = {"row": row}
     original = st.session_state[state_key]["row"]
-    if st.button("Reload selected task"):
+    if st.button("Reload this assignment", key=f"reload_{key}"):
         del st.session_state[state_key]
-        st.session_state.edit_version = st.session_state.get("edit_version", 0) + 1
+        st.session_state[state_key + "_version"] = st.session_state.get(state_key + "_version", 0) + 1
         st.rerun()
     roster = list(dict.fromkeys([*TECHS, original["technician"]]))
     try:
@@ -548,7 +567,7 @@ def edit_my_tasks():
     except (TypeError, ValueError):
         st.error("Check this task's date, start time, and duration in the Tasks sheet.")
         return
-    with st.form(f"edit_task_{key}_{st.session_state.get('edit_version', 0)}", enter_to_submit=False):
+    with st.form(f"edit_task_{key}_{st.session_state.get(state_key + '_version', 0)}", enter_to_submit=False):
         name = st.text_input("Task name", original["name"]).strip()
         project = st.text_input("Project", original.get("project", "")).strip()
         person = st.selectbox("Technician", roster, index=roster.index(original["technician"]))
@@ -603,7 +622,7 @@ def edit_my_tasks():
     if person != original["technician"]:
         notify_assignee(person, key, name, project, day.isoformat(), start.strftime("%H:%M"))
     del st.session_state[state_key]
-    st.session_state.edit_version = st.session_state.get("edit_version", 0) + 1
+    st.session_state[state_key + "_version"] = st.session_state.get(state_key + "_version", 0) + 1
     st.session_state.edit_saved = True
     st.rerun()
 
