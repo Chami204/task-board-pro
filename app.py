@@ -272,11 +272,12 @@ def schedule_table(headers, body, caption, width):
     headings = "".join(f'<th scope="col">{escape(h)}</th>' for h in headers)
     st.html(f"""
     <style>
-    .tb-scroll {{overflow-x:auto; max-width:100%;}}
+    .tb-scroll {{overflow:auto; max-width:100%; max-height:65vh; max-height:65dvh; isolation:isolate;}}
     .tb-schedule {{border-collapse:separate;border-spacing:0;width:100%;font-size:.9rem;}}
     .tb-schedule th,.tb-schedule td {{padding:.5rem;border:1px solid #8292a570;vertical-align:top;text-align:left;}}
-    .tb-schedule thead th {{background:#24445c;color:white;}}
-    .tb-schedule tbody th {{white-space:nowrap;}}
+    .tb-schedule thead th {{position:sticky;top:0;z-index:2;background:#24445c;color:white;}}
+    .tb-schedule thead th:first-child {{left:0;z-index:3;}}
+    .tb-schedule tbody th[scope='row'] {{position:sticky;left:0;z-index:1;background:#24445c;color:white;white-space:nowrap;}}
     .tb-event {{border-inline-start:3px solid #2289ac;padding:.2rem .4rem;margin-bottom:.4rem;overflow-wrap:anywhere;}}
     </style>
     <div class="tb-scroll" tabindex="0" role="region" aria-label="{escape(caption)}">
